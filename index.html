@@ -1,7 +1,35 @@
 <!DOCTYPE html>
+<!--
+  Senarin Aja
+
+MIT License
+
+Copyright (c) 2026 Aziz Prasetyo
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+  Pelacak tangan: MediaPipe oleh Google, lisensi Apache 2.0 (tidak termasuk lisensi di atas).
+-->
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Senar Udara</title>
-<meta name="claude:search" content="Alat musik udara di browser: kamera laptop melacak dua tangan, cubit untuk membentang senar bercahaya, lalu petik dengan telunjuk sampai berbunyi. Ada mode mouse, pilihan tangga nada, dan panel data pelacakan langsung. An air harp / hand tracking instrument with glowing strings and sparks on a dark stage.">
+<title>Senarin Aja</title>
+<meta name="author" content="Aziz Prasetyo"><meta name="copyright" content="© 2026 Aziz Prasetyo">
+<meta name="claude:search" content="Alat musik udara di browser: kamera laptop melacak dua tangan, cubit untuk membentang senar bercahaya, lalu petik dengan telunjuk sampai berbunyi. Tiga mode: senar bebas, gitar enam senar dengan chord standar, dan acapella empat suara. Bisa juga pakai mouse. An air harp / hand tracking instrument with glowing strings and sparks on a dark stage.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Syne:wght@700;800&display=swap">
 <style>
 :root{--bg:#1c0b0b;--panel:#2a1211;--line:#5b2c27;--ink:#fff3e2;--dim:#e0bfae;--hot:#ff6b4a;--gold:#ffc861}
@@ -33,13 +61,15 @@ ol{margin:0 0 18px;padding-left:22px}#start p{margin:12px 0 0;color:var(--dim);f
  <canvas id="cv" aria-label="Panggung senar"></canvas><video id="vid" playsinline muted></video>
  <div id="log" hidden><p class="h"><span>pelacakan langsung</span><span id="fps">–</span></p><p class="h" id="stat"></p><div id="rows"></div></div>
  <div id="msg" role="status" hidden></div>
- <section id="start"><h1>Senar Udara</h1>
-  <ol><li>Cubit jempol dan telunjuk di kedua tangan, lalu tarik: senar baru terbentang.</li><li>Lepas cubitan, lalu sabet senar dengan telunjuk. Makin cepat, makin keras.</li><li>Cubit ujung senar untuk memindahkannya. Pendekkan sampai habis untuk menghapus.</li></ol>
+ <section id="start"><h1>Senarin Aja</h1>
+  <ol id="how"></ol>
   <div class="go"><button id="cam">Nyalakan kamera</button><button id="mouse">Main pakai mouse</button></div>
-  <p id="note">Gambar kamera diproses di browser ini saja. Kalau halaman memuat ulang setelah izin diberikan, klik tombolnya sekali lagi.</p></section>
+  <p id="note">Gambar kamera diproses di browser ini saja. Kalau halaman memuat ulang setelah izin diberikan, klik tombolnya sekali lagi.</p>
+  <p id="credit">© 2026 Created by Aziz Prasetyo. Lisensi MIT.</p></section>
 </main>
 <div id="bar">
- <label>Nada <select id="scale"><option value="pelog">Mirip pelog</option><option value="minor">Pentatonik minor</option><option value="mayor">Pentatonik mayor</option><option value="hira">Hirajoshi</option></select></label>
+ <label>Mode <select id="mode"><option value="senar">Senar bebas</option><option value="gitar">Gitar</option><option value="vokal">Acapella</option></select></label>
+ <label id="lscale">Nada <select id="scale"><option value="pelog">Mirip pelog</option><option value="minor">Pentatonik minor</option><option value="mayor">Pentatonik mayor</option><option value="hira">Hirajoshi</option></select></label>
  <label>Jari <select id="finger"><option value="1">Telunjuk</option><option value="4">Empat jari</option></select></label>
  <label>Sensitivitas <input id="sens" type="range" min="1" max="10" value="6"></label>
  <label>Volume <input id="vol" type="range" min="0" max="10" value="7"></label>
@@ -57,29 +87,63 @@ const FIRST=[[.16,.16,.82,.08],[.2,.3,.76,.22],[.26,.43,.7,.36],[.32,.55,.62,.5]
 const mk=(p,c)=>({p:[...p],c,t:-9,amp:0,u:.5,last:-9});
 let W=1,H=1,strings=FIRST.map(mk),nextCol=4,sparks=[],hands=[],draw=null,on=false,playing=false,seq=0;
 
+/* ---------- mode dan chord ---------- */
+// Fret per senar, E rendah ke E tinggi; null = senar tidak dibunyikan
+const CHORDS={C:[null,3,2,0,1,0],D:[null,null,0,2,3,2],E:[0,2,2,1,0,0],F:[1,3,3,2,1,1],G:[3,2,0,0,0,3],A:[null,0,2,2,2,0],Am:[null,0,2,2,1,0],Dm:[null,null,0,2,3,1],Em:[0,2,2,0,0,0],Bm:[null,2,4,4,3,2]};
+const OPEN=[40,45,50,55,59,64],NAMA=Object.keys(CHORDS),PART=['Sopran','Alto','Tenor','Bas'];
+let mode='senar',chord='C',free=strings;
+const HOW={senar:['Cubit jempol dan telunjuk di kedua tangan, lalu tarik: senar baru terbentang.','Lepas cubitan, lalu sabet senar dengan telunjuk. Makin cepat, makin keras.','Cubit ujung senar untuk memindahkannya. Pendekkan sampai habis untuk menghapus.'],
+ gitar:['Tahan telunjuk kiri di kotak chord untuk memilih chord.','Genjreng enam senar di kanan dengan telunjuk kanan, naik atau turun.','Senar yang redup memang tidak dibunyikan di chord itu. Tombol 1 sampai 0 juga memilih chord.'],
+ vokal:['Tahan telunjuk kiri di kotak chord untuk memilih chord.','Sabet senar di kanan: sopran, alto, tenor, dan bas ikut bernyanyi.','Sabetan pelan berbunyi "uu", sabetan cepat berbunyi "aa".']};
+function voices(){ // [sopran, alto, tenor, bas]
+ const root=NAMES.indexOf(chord[0]),set=[root,(root+(chord[1]?3:4))%12,(root+7)%12],up=[];
+ for(let m=55;up.length<3;m++)if(set.includes(m%12))up.push(m);
+ let b=41;while(b%12!==root)b++;return[...up.reverse(),b];
+}
+function setChord(c,quiet){chord=c;
+ const ms=mode==='gitar'?CHORDS[c].map((f,i)=>f===null?null:OPEN[i]+f):mode==='vokal'?voices():null;if(!ms)return;
+ strings.forEach((s,i)=>{if(s.m!==ms[i]&&s.stop){s.stop(.12);s.stop=null}s.m=ms[i]});
+ if(!quiet){log('chord','→ '+c);save()}
+}
+function setMode(){
+ const m=$('mode').value;if(mode==='senar'&&m!=='senar')free=strings;
+ strings.forEach(s=>s.stop?.(.1));hands.forEach(h=>{h.pinch=false;h.grab=null});draw=null;mode=m;
+ if(m==='senar')strings=free;
+ else{const n=m==='gitar'?6:4;strings=Array.from({length:n},(_,i)=>{const y=.12+.5*i/(n-1);const s=mk([.25,y,.93,y],m==='gitar'?[0,0,0,2,2,2][i]:[4,1,0,3][i]);s.w=m==='gitar'?1.5-i*.16:1.2;s.tag=m==='vokal'?PART[i]:'';return s});setChord(chord,true)}
+ for(const i of['undo','reset','lscale'])$(i).hidden=m!=='senar';
+ $('how').replaceChildren(...HOW[m].map(t=>{const l=document.createElement('li');l.textContent=t;return l}));
+}
+const padBox=i=>({x:W*(.02+(i/5|0)*.095),y:H*(.05+(i%5)*.13),w:W*.085,h:H*.115});
+const padAt=(x,y)=>NAMA.findIndex((_,i)=>{const b=padBox(i);return x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h});
+// Harus diam sebentar di kotak, supaya jari yang cuma lewat tidak mengganti chord
+function touch(o,x,y,now){const i=mode==='senar'?-1:padAt(x,y);if(i!==o.pad){o.pad=i;o.since=now}else if(i>=0&&now-o.since>90&&NAMA[i]!==chord)setChord(NAMA[i])}
+addEventListener('keydown',e=>{if(mode==='senar'||e.ctrlKey||e.metaKey||/INPUT|SELECT/.test(e.target.tagName))return;const i='1234567890'.indexOf(e.key);if(i>=0)setChord(NAMA[i])});
+
 /* ---------- simpan ---------- */
-const KEY='senar-udara-1',fields=['scale','finger','sens','vol'];
-try{const d=JSON.parse(localStorage[KEY]);if(d.s?.length)strings=d.s.map((p,i)=>mk(p,i%6));for(const f of fields)if(d[f])$(f).value=d[f]}catch{}
-function save(){try{const d={s:strings.map(s=>s.p)};for(const f of fields)d[f]=$(f).value;localStorage[KEY]=JSON.stringify(d)}catch{}}
+const KEY='senar-udara-1',fields=['mode','scale','finger','sens','vol'];
+try{const d=JSON.parse(localStorage[KEY]);if(d.s?.length)strings=d.s.map((p,i)=>mk(p,i%6));if(CHORDS[d.chord])chord=d.chord;for(const f of fields)if(d[f])$(f).value=d[f]}catch{}
+function save(){try{const d={s:(mode==='senar'?strings:free).map(s=>s.p),chord};for(const f of fields)d[f]=$(f).value;localStorage[KEY]=JSON.stringify(d)}catch{}}
+free=strings;$('mode').addEventListener('input',setMode);
 fields.forEach(f=>$(f).addEventListener('input',()=>{save();if(master)master.gain.value=$('vol').value/8}));
 
 /* ---------- suara: Karplus-Strong ---------- */
-let ac,master,bus;const cache={};
+let ac,master,bus,body;const cache={};
 function audio(){
  if(ac){ac.resume();return}
  ac=new(window.AudioContext||webkitAudioContext)({latencyHint:'interactive'});
  master=ac.createGain();master.gain.value=$('vol').value/8;
  const comp=ac.createDynamicsCompressor();master.connect(comp).connect(ac.destination);
  bus=ac.createGain();bus.connect(master);
+ body=[[105,5],[215,4],[2600,3]].reduce((t,[f,d])=>{const q=ac.createBiquadFilter();q.type='peaking';q.frequency.value=f;q.gain.value=d;q.connect(t);return q},bus); // resonansi badan gitar
  const n=ac.sampleRate*1.8|0,ir=ac.createBuffer(2,n,ac.sampleRate);
  for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n)**3}
  const rv=ac.createConvolver(),wet=ac.createGain();rv.buffer=ir;wet.gain.value=.28;bus.connect(rv).connect(wet).connect(master);
 }
-function tone(m,br){
- const k=m+'-'+br;if(cache[k])return cache[k];
- const sr=ac.sampleRate,f=440*2**((m-69)/12),n=sr*3|0,b=ac.createBuffer(1,n,sr),y=b.getChannelData(0);
- const d=sr/f-.5,i0=Math.floor(d),fr=d-i0,L=i0+1,ex=new Float32Array(L),gain=.001**(1/(f*3.2));
- let lp=0;const a=[.22,.45,.85][br];
+function tone(m,br,gt){
+ const k=m+'-'+br+(gt?'g':'');if(cache[k])return cache[k];
+ const sr=ac.sampleRate,f=440*2**((m-69)/12),n=sr*(gt?4:3)|0,b=ac.createBuffer(1,n,sr),y=b.getChannelData(0);
+ const d=sr/f-.5,i0=Math.floor(d),fr=d-i0,L=i0+1,ex=new Float32Array(L),gain=.001**(1/(f*(gt?5:3.2)));
+ let lp=0;const a=(gt?[.4,.65,.95]:[.22,.45,.85])[br];
  for(let i=0;i<L;i++){lp+=a*(Math.random()*2-1-lp);ex[i]=lp}
  const at=q=>q<0?0:y[q],del=q=>(1-fr)*at(q-i0)+fr*at(q-i0-1);
  let pk=0;
@@ -87,18 +151,34 @@ function tone(m,br){
  for(let i=0;i<n;i++)y[i]*=.8/pk*Math.min(1,(n-i)/4000);
  return cache[k]=b;
 }
+// Suara "aa"/"uu": tiga gelombang gergaji sedikit fals lewat penyaring formant vokal
+function sing(m,a,v,at,out){
+ const aa=v>2200,f=440*2**((m-69)/12),end=at+2.8,env=ac.createGain(),vib=ac.createOscillator(),vd=ac.createGain();
+ env.gain.setValueAtTime(0,at);env.gain.linearRampToValueAtTime(a*1.1,at+.09);env.gain.setTargetAtTime(a*.75,at+.2,.3);env.gain.setTargetAtTime(0,at+1.3,.4);
+ vib.frequency.value=5.1+Math.random()*.6;vd.gain.setValueAtTime(0,at);vd.gain.linearRampToValueAtTime(14,at+.7);vib.connect(vd);vib.start(at);vib.stop(end);
+ const mix=ac.createGain();mix.gain.value=.33;
+ for(const c of[-9,0,8]){const o=ac.createOscillator();o.type='sawtooth';o.frequency.value=f;o.detune.value=c;vd.connect(o.detune);o.connect(mix);o.start(at);o.stop(end)}
+ for(const[F,Q,G]of aa?[[760,7,1.6],[1180,9,1.1],[2800,12,.45]]:[[340,4,1.7],[640,7,.6],[2400,12,.08]]){const q=ac.createBiquadFilter(),k=ac.createGain();q.type='bandpass';q.frequency.value=F;q.Q.value=Q;k.gain.value=G;mix.connect(q).connect(k).connect(env)}
+ const lo=ac.createBiquadFilter(),lk=ac.createGain();lo.type='lowpass';lo.frequency.value=f*1.6;lk.gain.value=.55;mix.connect(lo).connect(lk).connect(env);
+ env.connect(out);
+}
 const len=s=>Math.hypot((s.p[2]-s.p[0])*W,(s.p[3]-s.p[1])*H)/W;
-function note(s){ // senar pendek = nada tinggi
+function note(s){if(mode!=='senar')return s.m; // senar pendek = nada tinggi
  const sc=SCALE[$('scale').value],k=Math.round((1-Math.min(1,Math.max(0,(len(s)-.1)/.65)))*12);
  return 48+12*Math.floor(k/5)+sc[k%5];
 }
 const name=m=>NAMES[m%12]+(Math.floor(m/12)-1);
 
 /* ---------- petikan ---------- */
-function pluck(s,u,v,x,y){
+function pluck(s,u,v,x,y,wait=0){
  const now=performance.now()/1000,a=Math.min(1,.25+v/3500);s.t=now;s.amp=a;s.u=u;s.last=now;
  const m=note(s);
- if(ac){const q=ac.createBufferSource(),e=ac.createGain(),p=ac.createStereoPanner();q.buffer=tone(m,v>2600?2:v>1100?1:0);e.gain.value=a*.7;p.pan.value=(x/W-.5)*1.2;q.connect(e).connect(p).connect(bus);q.start()}
+ if(ac){const at=ac.currentTime+wait,e=ac.createGain(),p=ac.createStereoPanner(),gt=mode==='gitar';p.pan.value=mode==='senar'?(x/W-.5)*1.2:(strings.indexOf(s)/(strings.length-1)-.5)*.6;
+  if(mode!=='senar')s.stop?.(.05);
+  e.connect(p).connect(gt?body:bus);
+  if(mode==='vokal')sing(m,a*.5,v,at,e);
+  else{const q=ac.createBufferSource();q.buffer=tone(m,v>2600?2:v>1100?1:0,gt);e.gain.value=a*(gt?1:.7);q.connect(e);q.start(at)}
+  s.stop=t=>e.gain.setTargetAtTime(0,ac.currentTime,t)}
  if(!calm)for(let i=0;i<14+a*34;i++){const r=Math.random()*6.28,w=(40+Math.random()*260)*a;sparks.push({x,y,vx:Math.cos(r)*w,vy:Math.sin(r)*w-60,l:.4+Math.random()*.7,c:s.c})}
  log(`petik ${v|0} px/s`,`→ ${name(m)}`);
 }
@@ -111,12 +191,12 @@ function cross(ax,ay,bx,by,cx,cy,dx,dy){
 function sweep(a,b,dt){
  const v=Math.hypot(b.x-a.x,b.y-a.y)/W*1280/dt,min=1150-$('sens').value*105;if(v<min)return;
  const now=performance.now()/1000,hit=[];
- for(const s of strings){if(s.held||now-s.last<.09)continue;const p=s.p,c=cross(a.x,a.y,b.x,b.y,p[0]*W,p[1]*H,p[2]*W,p[3]*H);if(c)hit.push([c,s])}
- hit.sort((p,q)=>p[0][0]-q[0][0]).forEach(([c,s])=>pluck(s,c[1],v,a.x+(b.x-a.x)*c[0],a.y+(b.y-a.y)*c[0]));
+ for(const s of strings){if(s.held||s.m===null||now-s.last<.09)continue;const p=s.p,c=cross(a.x,a.y,b.x,b.y,p[0]*W,p[1]*H,p[2]*W,p[3]*H);if(c)hit.push([c,s])}
+ hit.sort((p,q)=>p[0][0]-q[0][0]).forEach(([c,s])=>pluck(s,c[1],v,a.x+(b.x-a.x)*c[0],a.y+(b.y-a.y)*c[0],c[0]*Math.min(dt,.045)));
 }
 
 /* ---------- membuat dan memindah senar ---------- */
-function near(x,y){let b=null,m=W*.05;for(const s of strings)if(!s.held)for(const e of[0,2]){const d=Math.hypot(s.p[e]*W-x,s.p[e+1]*H-y);if(d<m){m=d;b={s,e}}}return b}
+function near(x,y){if(mode!=='senar')return null;let b=null,m=W*.05;for(const s of strings)if(!s.held)for(const e of[0,2]){const d=Math.hypot(s.p[e]*W-x,s.p[e+1]*H-y);if(d<m){m=d;b={s,e}}}return b}
 function add(x1,y1,x2,y2){if(strings.length>=8)strings.shift();const s=mk([x1/W,y1/H,x2/W,y2/H],nextCol++%6);s.held=1;strings.push(s);return s}
 function drop(s){s.held=0;s.last=performance.now()/1000;if(len(s)<.06){strings=strings.filter(q=>q!==s);log('senar dihapus','')}else log('senar dipasang','→ '+name(note(s)));save()}
 const put=(s,e,x,y)=>{s.p[e]=x/W;s.p[e+1]=y/H};
@@ -137,6 +217,7 @@ function onHands(list,now){
   const palm=Math.max(Math.hypot(pt[5].x-pt[17].x,pt[5].y-pt[17].y),Math.hypot(pt[0].x-pt[9].x,pt[0].y-pt[9].y)*.6);
   h.gap=Math.hypot(pt[4].x-pt[8].x,pt[4].y-pt[8].y)/palm;
   const mx=(pt[4].x+pt[8].x)/2,my=(pt[4].y+pt[8].y)/2;
+  if(mode!=='senar'){touch(h,pt[8].x,pt[8].y,now);if(old&&dt<.25)for(const i of TIPS.slice(0,+$('finger').value))sweep(old[i],pt[i],dt);continue}
   if(!h.pinch&&h.gap<.32){h.pinch=true;h.used=0;h.x=mx;h.y=my;const n=near(mx,my);if(n){n.s.held=1;h.grab=n}}
   else if(h.pinch&&h.gap>.55)letgo(h);
   if(h.pinch){h.x+=(mx-h.x)*.6;h.y+=(my-h.y)*.6;if(h.grab)put(h.grab.s,h.grab.e,h.x,h.y)}
@@ -166,12 +247,12 @@ $('cam').onclick=async()=>{
  try{
   st=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:60},facingMode:'user'}});
   b.textContent='Memuat pelacak tangan';await load();
-  vid.srcObject=st;await vid.play();on=true;$('off').hidden=false;play();say('Angkat kedua tangan ke depan kamera.');setTimeout(()=>say(''),5000);
+  vid.srcObject=st;await vid.play();on=true;$('off').hidden=false;play();say(mode==='senar'?'Angkat kedua tangan ke depan kamera.':'Tangan kiri pilih chord, tangan kanan memetik senar.');setTimeout(()=>say(''),5000);
  }catch(e){st?.getTracks().forEach(t=>t.stop());console.error(e);
   $('note').textContent={NotAllowedError:'Kamera belum diizinkan. Kalau baru saja diizinkan, klik lagi. Kalau tetap gagal, buka halaman ini di Chrome atau Edge dan izinkan kamera lewat ikon di kolom alamat.',NotFoundError:'Kamera tidak ditemukan di perangkat ini. Kamu tetap bisa main pakai mouse.',NotReadableError:'Kamera sedang dipakai aplikasi lain, misalnya Zoom. Tutup dulu, lalu klik lagi.'}[e.name]||'Pelacak tangan gagal dimuat. Cek koneksi, lalu klik lagi. Mode mouse tetap bisa dipakai.'}
  b.disabled=false;b.textContent='Nyalakan kamera';
 };
-$('mouse').onclick=()=>{audio();play();say('Gerakkan mouse melewati senar untuk memetik. Seret di area kosong untuk membuat senar.');setTimeout(()=>say(''),6000)};
+$('mouse').onclick=()=>{audio();play();say(mode==='senar'?'Gerakkan mouse melewati senar untuk memetik. Seret di area kosong untuk membuat senar.':'Klik kotak chord, lalu gerakkan mouse naik turun melewati senar.');setTimeout(()=>say(''),6000)};
 $('off').onclick=()=>{vid.srcObject?.getTracks().forEach(t=>t.stop());vid.srcObject=null;on=false;hands.forEach(h=>h.pinch&&letgo(h));hands=[];$('off').hidden=true;$('start').hidden=false;playing=false;$('log').hidden=true};
 $('undo').onclick=()=>{strings.pop();save()};
 $('reset').onclick=()=>{strings=FIRST.map(mk);nextCol=4;save()};
@@ -179,12 +260,12 @@ $('panel').onclick=()=>$('log').hidden=!$('log').hidden;
 
 /* ---------- mouse ---------- */
 let mp=null,md=null;
-cv.onpointerdown=e=>{if(!playing)return;cv.setPointerCapture(e.pointerId);const x=e.offsetX,y=e.offsetY;md=near(x,y);if(md)md.s.held=1;else md={s:add(x,y,x,y),e:2}};
+cv.onpointerdown=e=>{if(!playing)return;cv.setPointerCapture(e.pointerId);const x=e.offsetX,y=e.offsetY;if(mode!=='senar'){const i=padAt(x,y);if(i>=0)setChord(NAMA[i]);return}md=near(x,y);if(md)md.s.held=1;else md={s:add(x,y,x,y),e:2}};
 cv.onpointermove=e=>{if(!playing)return;const p={x:e.offsetX,y:e.offsetY,t:e.timeStamp};if(md)put(md.s,md.e,p.x,p.y);else if(mp&&p.t>mp.t&&p.t-mp.t<200)sweep(mp,p,(p.t-mp.t)/1000);mp=p};
 cv.onpointerup=cv.onpointercancel=()=>{if(md)drop(md.s);md=null;mp=null};cv.onpointerleave=()=>mp=null;
 
 /* ---------- panel ---------- */
-function log(a,b){const p=document.createElement('p');for(const t of[a,b]){const s=document.createElement('span');s.textContent=t;p.append(s)}$('rows').append(p);while($('rows').children.length>8)$('rows').firstChild.remove()}
+function log(a,b){const p=document.createElement('p');for(const t of[a,b]){const s=document.createElement('span');s.textContent=t;p.append(s)}$('rows').append(p);while($('rows').children.length>(mode==='senar'?8:6))$('rows').firstChild.remove()}
 
 /* ---------- gambar ---------- */
 function size(){const r=$('stage').getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.5);W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;g.setTransform(d,0,0,d,0,0)}
@@ -210,15 +291,18 @@ function frame(n){
  for(const h of hands){g.strokeStyle='#ff3b30';g.lineWidth=2;g.beginPath();for(const[a,b]of BONES){g.moveTo(h.pt[a].x,h.pt[a].y);g.lineTo(h.pt[b].x,h.pt[b].y)}g.stroke();g.fillStyle='#7dff4f';for(const p of h.pt){g.beginPath();g.arc(p.x,p.y,3.5,0,7);g.fill()}
   if(h.pinch){g.strokeStyle='#ffc861';g.lineWidth=3;g.beginPath();g.arc(h.x,h.y,18,0,7);g.stroke()}}
  g.globalCompositeOperation='lighter';g.lineCap='round';g.lineJoin='round';
- for(const s of strings){const c=COL[s.c],A=path(s,now,0),e=Math.min(1,A/10);
-  for(const[w,o]of[[22,.07+e*.1],[11,.14+e*.16],[5,.45]]){g.lineWidth=w;g.strokeStyle=`rgba(${c},${o})`;g.stroke()}
-  g.lineWidth=2;g.strokeStyle='rgba(255,255,255,.9)';g.stroke();
+ for(const s of strings){const c=COL[s.c];if(s.m===null){path(s,now,0);g.lineWidth=2;g.strokeStyle=`rgba(${c},.22)`;g.stroke();continue}const A=path(s,now,0),e=Math.min(1,A/10);
+  for(const[w,o]of[[22,.07+e*.1],[11,.14+e*.16],[5,.45]]){g.lineWidth=w*(s.w||1);g.strokeStyle=`rgba(${c},${o})`;g.stroke()}
+  g.lineWidth=2*(s.w||1);g.strokeStyle='rgba(255,255,255,.9)';g.stroke();
   if(A>1)for(const ph of[1.6,3.1]){path(s,now,ph);g.lineWidth=1.5;g.strokeStyle=`rgba(${c},.5)`;g.stroke()}
   for(const i of[0,2]){g.fillStyle=`rgba(${c},.9)`;g.beginPath();g.arc(s.p[i]*W,s.p[i+1]*H,6,0,7);g.fill()}}
  sparks=sparks.filter(p=>(p.l-=dt)>0).slice(-500);
  for(const p of sparks){p.vy+=320*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;g.strokeStyle=`rgba(${COL[p.c]},${Math.min(1,p.l*2)})`;g.lineWidth=2;g.beginPath();g.moveTo(p.x,p.y);g.lineTo(p.x-p.vx*.025,p.y-p.vy*.025);g.stroke()}
  g.globalCompositeOperation='source-over';g.font='600 14px Figtree,sans-serif';g.textAlign='center';
- for(const s of strings){g.fillStyle='#fff3e2';g.fillText(name(note(s)),s.p[2]*W+(s.p[2]<s.p[0]?-22:22),s.p[3]*H+5)}
+ for(const s of strings){g.fillStyle='#fff3e2';if(s.tag){g.textAlign='left';g.fillText(s.tag,s.p[0]*W,s.p[1]*H-14);g.textAlign='center'}g.fillText(s.m===null?'×':name(note(s)),s.p[2]*W+(s.p[2]<s.p[0]?-22:22),s.p[3]*H+5)}
+ if(playing){g.textAlign='left';g.font='600 15px Figtree,sans-serif';g.lineWidth=3;g.strokeStyle='rgba(12,5,4,.7)';g.strokeText('© 2026 Created by Aziz Prasetyo',16,H-16);g.fillStyle='#fff3e2';g.fillText('© 2026 Created by Aziz Prasetyo',16,H-16);g.textAlign='center'}
+ if(playing&&mode!=='senar')NAMA.forEach((c,i)=>{const b=padBox(i),sel=c===chord;g.fillStyle=sel?'#ff6b4a':'rgba(42,18,17,.82)';g.beginPath();g.roundRect(b.x,b.y,b.w,b.h,10);g.fill();g.fillStyle=sel?'#240a05':'#fff3e2';g.font=`800 ${Math.min(30,b.w*.36)}px Syne,sans-serif`;g.fillText(c,b.x+b.w/2,b.y+b.h/2+9)});
 }
-requestAnimationFrame(frame);load().then(()=>$('note').textContent+=' Pelacak tangan siap.').catch(e=>{console.error('Pelacak tangan gagal dimuat',e);$('note').textContent+=' Pelacak tangan belum termuat; akan dicoba lagi saat kamera dinyalakan.'});
+requestAnimationFrame(frame);setMode();
+load().then(()=>$('note').textContent+=' Pelacak tangan siap.').catch(e=>{console.error('Pelacak tangan gagal dimuat',e);$('note').textContent+=' Pelacak tangan belum termuat; akan dicoba lagi saat kamera dinyalakan.'});
 </script></body></html>
