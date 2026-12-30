@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Senar Udara</title>
+<meta name="claude:search" content="Alat musik udara di browser: kamera laptop melacak dua tangan, cubit untuk membentang senar bercahaya, lalu petik dengan telunjuk sampai berbunyi. Ada mode mouse, pilihan tangga nada, dan panel data pelacakan langsung. An air harp / hand tracking instrument with glowing strings and sparks on a dark stage.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Syne:wght@700;800&display=swap">
+<style>
+:root{--bg:#1c0b0b;--panel:#2a1211;--line:#5b2c27;--ink:#fff3e2;--dim:#e0bfae;--hot:#ff6b4a;--gold:#ffc861}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;height:100dvh;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;color-scheme:dark;display:flex;flex-direction:column}
+button,select{font:600 15px Figtree,system-ui,sans-serif;color:var(--ink);background:#431d1a;border:0;border-radius:8px;min-height:44px;padding:0 12px;cursor:pointer}
+button:hover,select:hover{background:#5b2723}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+[hidden]{display:none!important}
+#stage{position:relative;flex:1;overflow:hidden}
+#cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none}
+#log{position:absolute;right:14px;bottom:14px;width:330px;background:#0c0504d9;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;border-radius:6px;padding:10px 12px;pointer-events:none}
+#log p{margin:0;display:flex;justify-content:space-between;gap:10px;white-space:nowrap}
+#log .h{color:var(--gold);padding-bottom:4px}#rows{min-height:156px}#rows p{color:var(--dim)}#rows p:last-child{color:#fff}
+#msg{position:absolute;left:50%;top:14px;transform:translateX(-50%);max-width:min(92%,620px);background:#0c0504e6;border-radius:8px;padding:10px 16px;text-align:center}
+#start{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:clamp(20px,4vw,56px);background:linear-gradient(#1c0b0b00 30%,#1c0b0bfa 56%);overflow:auto;pointer-events:none}
+#start>*{pointer-events:auto;max-width:680px}
+h1{font:800 clamp(40px,6vw,64px)/1 Syne,sans-serif;margin:0 0 14px}
+ol{margin:0 0 18px;padding-left:22px}#start p{margin:12px 0 0;color:var(--dim);font-size:15px}
+.go{display:flex;flex-wrap:wrap;gap:10px}.go button{min-height:52px;padding:0 22px;font-size:17px}
+#cam{background:var(--hot);color:#240a05}#cam:hover{background:#ff8265}#cam:disabled{opacity:.7;cursor:wait}
+#bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:8px 14px;background:var(--panel);border-top:1px solid var(--line)}
+#bar label{display:flex;align-items:center;gap:8px;font-size:15px;color:var(--dim)}
+#bar input{width:80px;height:44px;accent-color:var(--hot)}.sp{flex:1}
+@media(max-width:700px){#log{width:min(330px,calc(100% - 28px))}#start ol{font-size:15px}}
+</style></head><body>
+<main id="stage">
+ <canvas id="cv" aria-label="Panggung senar"></canvas><video id="vid" playsinline muted></video>
+ <div id="log" hidden><p class="h"><span>pelacakan langsung</span><span id="fps">–</span></p><p class="h" id="stat"></p><div id="rows"></div></div>
+ <div id="msg" role="status" hidden></div>
+ <section id="start"><h1>Senar Udara</h1>
+  <ol><li>Cubit jempol dan telunjuk di kedua tangan, lalu tarik: senar baru terbentang.</li><li>Lepas cubitan, lalu sabet senar dengan telunjuk. Makin cepat, makin keras.</li><li>Cubit ujung senar untuk memindahkannya. Pendekkan sampai habis untuk menghapus.</li></ol>
+  <div class="go"><button id="cam">Nyalakan kamera</button><button id="mouse">Main pakai mouse</button></div>
+  <p id="note">Gambar kamera diproses di browser ini saja. Kalau halaman memuat ulang setelah izin diberikan, klik tombolnya sekali lagi.</p></section>
+</main>
+<div id="bar">
+ <label>Nada <select id="scale"><option value="pelog">Mirip pelog</option><option value="minor">Pentatonik minor</option><option value="mayor">Pentatonik mayor</option><option value="hira">Hirajoshi</option></select></label>
+ <label>Jari <select id="finger"><option value="1">Telunjuk</option><option value="4">Empat jari</option></select></label>
+ <label>Sensitivitas <input id="sens" type="range" min="1" max="10" value="6"></label>
+ <label>Volume <input id="vol" type="range" min="0" max="10" value="7"></label>
+ <span class="sp"></span>
+ <button id="undo">Hapus terakhir</button><button id="reset">Senar awal</button><button id="panel">Panel data</button><button id="off" hidden>Matikan kamera</button>
+</div>
+<script type="module">
+const $=i=>document.getElementById(i),cv=$('cv'),g=cv.getContext('2d'),vid=$('vid');
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const COL=['255,200,97','255,107,74','255,236,205','94,220,200','255,140,170','190,225,90'];
+const SCALE={pelog:[0,1,3,7,8],minor:[0,3,5,7,10],mayor:[0,2,4,7,9],hira:[0,2,3,7,8]};
+const NAMES=['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+// Posisi senar disimpan 0..1 terhadap panggung: [x1,y1,x2,y2]
+const FIRST=[[.16,.16,.82,.08],[.2,.3,.76,.22],[.26,.43,.7,.36],[.32,.55,.62,.5]];
+const mk=(p,c)=>({p:[...p],c,t:-9,amp:0,u:.5,last:-9});
+let W=1,H=1,strings=FIRST.map(mk),nextCol=4,sparks=[],hands=[],draw=null,on=false,playing=false,seq=0;
+
+/* ---------- simpan ---------- */
+const KEY='senar-udara-1',fields=['scale','finger','sens','vol'];
+try{const d=JSON.parse(localStorage[KEY]);if(d.s?.length)strings=d.s.map((p,i)=>mk(p,i%6));for(const f of fields)if(d[f])$(f).value=d[f]}catch{}
+function save(){try{const d={s:strings.map(s=>s.p)};for(const f of fields)d[f]=$(f).value;localStorage[KEY]=JSON.stringify(d)}catch{}}
+fields.forEach(f=>$(f).addEventListener('input',()=>{save();if(master)master.gain.value=$('vol').value/8}));
+
+/* ---------- suara: Karplus-Strong ---------- */
+let ac,master,bus;const cache={};
+function audio(){
+ if(ac){ac.resume();return}
+ ac=new(window.AudioContext||webkitAudioContext)({latencyHint:'interactive'});
+ master=ac.createGain();master.gain.value=$('vol').value/8;
+ const comp=ac.createDynamicsCompressor();master.connect(comp).connect(ac.destination);
+ bus=ac.createGain();bus.connect(master);
+ const n=ac.sampleRate*1.8|0,ir=ac.createBuffer(2,n,ac.sampleRate);
+ for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n)**3}
+ const rv=ac.createConvolver(),wet=ac.createGain();rv.buffer=ir;wet.gain.value=.28;bus.connect(rv).connect(wet).connect(master);
+}
+function tone(m,br){
+ const k=m+'-'+br;if(cache[k])return cache[k];
+ const sr=ac.sampleRate,f=440*2**((m-69)/12),n=sr*3|0,b=ac.createBuffer(1,n,sr),y=b.getChannelData(0);
+ const d=sr/f-.5,i0=Math.floor(d),fr=d-i0,L=i0+1,ex=new Float32Array(L),gain=.001**(1/(f*3.2));
+ let lp=0;const a=[.22,.45,.85][br];
+ for(let i=0;i<L;i++){lp+=a*(Math.random()*2-1-lp);ex[i]=lp}
+ const at=q=>q<0?0:y[q],del=q=>(1-fr)*at(q-i0)+fr*at(q-i0-1);
+ let pk=0;
+ for(let i=0;i<n;i++){const e=i<L?ex[i]-ex[(i+(L*.2|0))%L]:0;y[i]=e+gain*.5*(del(i)+del(i-1));pk=Math.max(pk,Math.abs(y[i]))}
+ for(let i=0;i<n;i++)y[i]*=.8/pk*Math.min(1,(n-i)/4000);
+ return cache[k]=b;
+}
+const len=s=>Math.hypot((s.p[2]-s.p[0])*W,(s.p[3]-s.p[1])*H)/W;
+function note(s){ // senar pendek = nada tinggi
+ const sc=SCALE[$('scale').value],k=Math.round((1-Math.min(1,Math.max(0,(len(s)-.1)/.65)))*12);
+ return 48+12*Math.floor(k/5)+sc[k%5];
+}
+const name=m=>NAMES[m%12]+(Math.floor(m/12)-1);
+
+/* ---------- petikan ---------- */
+function pluck(s,u,v,x,y){
+ const now=performance.now()/1000,a=Math.min(1,.25+v/3500);s.t=now;s.amp=a;s.u=u;s.last=now;
+ const m=note(s);
+ if(ac){const q=ac.createBufferSource(),e=ac.createGain(),p=ac.createStereoPanner();q.buffer=tone(m,v>2600?2:v>1100?1:0);e.gain.value=a*.7;p.pan.value=(x/W-.5)*1.2;q.connect(e).connect(p).connect(bus);q.start()}
+ if(!calm)for(let i=0;i<14+a*34;i++){const r=Math.random()*6.28,w=(40+Math.random()*260)*a;sparks.push({x,y,vx:Math.cos(r)*w,vy:Math.sin(r)*w-60,l:.4+Math.random()*.7,c:s.c})}
+ log(`petik ${v|0} px/s`,`→ ${name(m)}`);
+}
+function cross(ax,ay,bx,by,cx,cy,dx,dy){
+ const rx=bx-ax,ry=by-ay,sx=dx-cx,sy=dy-cy,q=rx*sy-ry*sx;if(!q)return null;
+ const t=((cx-ax)*sy-(cy-ay)*sx)/q,u=((cx-ax)*ry-(cy-ay)*rx)/q;
+ return t>=0&&t<=1&&u>=0&&u<=1?[t,u]:null;
+}
+// Ujung jari bergerak dari a ke b selama dt detik: senar mana yang terpotong?
+function sweep(a,b,dt){
+ const v=Math.hypot(b.x-a.x,b.y-a.y)/W*1280/dt,min=1150-$('sens').value*105;if(v<min)return;
+ const now=performance.now()/1000,hit=[];
+ for(const s of strings){if(s.held||now-s.last<.09)continue;const p=s.p,c=cross(a.x,a.y,b.x,b.y,p[0]*W,p[1]*H,p[2]*W,p[3]*H);if(c)hit.push([c,s])}
+ hit.sort((p,q)=>p[0][0]-q[0][0]).forEach(([c,s])=>pluck(s,c[1],v,a.x+(b.x-a.x)*c[0],a.y+(b.y-a.y)*c[0]));
+}
+
+/* ---------- membuat dan memindah senar ---------- */
+function near(x,y){let b=null,m=W*.05;for(const s of strings)if(!s.held)for(const e of[0,2]){const d=Math.hypot(s.p[e]*W-x,s.p[e+1]*H-y);if(d<m){m=d;b={s,e}}}return b}
+function add(x1,y1,x2,y2){if(strings.length>=8)strings.shift();const s=mk([x1/W,y1/H,x2/W,y2/H],nextCol++%6);s.held=1;strings.push(s);return s}
+function drop(s){s.held=0;s.last=performance.now()/1000;if(len(s)<.06){strings=strings.filter(q=>q!==s);log('senar dihapus','')}else log('senar dipasang','→ '+name(note(s)));save()}
+const put=(s,e,x,y)=>{s.p[e]=x/W;s.p[e+1]=y/H};
+
+/* ---------- tangan ---------- */
+const TIPS=[8,12,16,20],BONES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function letgo(h){h.pinch=false;h.free=performance.now();
+ if(h.grab){drop(h.grab.s);h.grab=null}
+ if(draw&&(draw.a===h||draw.b===h)){drop(draw.s);draw.a.used=draw.b.used=1;draw=null}}
+function onHands(list,now){
+ const k=Math.max(W/vid.videoWidth,H/vid.videoHeight),dw=vid.videoWidth*k,dh=vid.videoHeight*k,ox=(W-dw)/2,oy=(H-dh)/2;
+ const left=new Set(hands);
+ for(const lm of list){
+  const pt=lm.map(p=>({x:(1-p.x)*dw+ox,y:p.y*dh+oy}));
+  let h=null,m=W*.3;for(const q of left){const d=Math.hypot(q.pt[0].x-pt[0].x,q.pt[0].y-pt[0].y);if(d<m){m=d;h=q}}
+  if(h)left.delete(h);else{h={pt:null,free:0};hands.push(h)}
+  const old=h.pt,dt=(now-h.now)/1000;h.pt=pt;h.now=now;
+  const palm=Math.max(Math.hypot(pt[5].x-pt[17].x,pt[5].y-pt[17].y),Math.hypot(pt[0].x-pt[9].x,pt[0].y-pt[9].y)*.6);
+  h.gap=Math.hypot(pt[4].x-pt[8].x,pt[4].y-pt[8].y)/palm;
+  const mx=(pt[4].x+pt[8].x)/2,my=(pt[4].y+pt[8].y)/2;
+  if(!h.pinch&&h.gap<.32){h.pinch=true;h.used=0;h.x=mx;h.y=my;const n=near(mx,my);if(n){n.s.held=1;h.grab=n}}
+  else if(h.pinch&&h.gap>.55)letgo(h);
+  if(h.pinch){h.x+=(mx-h.x)*.6;h.y+=(my-h.y)*.6;if(h.grab)put(h.grab.s,h.grab.e,h.x,h.y)}
+  else if(old&&dt<.25&&now-h.free>180)for(const i of TIPS.slice(0,+$('finger').value))sweep(old[i],pt[i],dt);
+ }
+ for(const h of left)if(now-h.now>250){if(h.pinch)letgo(h);hands=hands.filter(q=>q!==h)}
+ const p=hands.filter(h=>h.pinch&&!h.grab&&!h.used);
+ if(!draw&&p.length>1)draw={a:p[0],b:p[1],s:add(p[0].x,p[0].y,p[1].x,p[1].y)};
+ if(draw){put(draw.s,0,draw.a.x,draw.a.y);put(draw.s,2,draw.b.x,draw.b.y)}
+}
+
+/* ---------- model dan kamera ---------- */
+let lm,loading;const say=t=>{$('msg').textContent=t;$('msg').hidden=!t};
+async function grab(u,cb){const r=await fetch(u);if(!r.ok)throw Error(u+' '+r.status);const rd=r.body.getReader(),a=[];for(;;){const{done,value}=await rd.read();if(done)break;a.push(value);cb(value.length)}return new Uint8Array(await new Blob(a).arrayBuffer())}
+function load(){return loading??=(async()=>{
+ let got=0;const cb=n=>{got+=n;if(!lm&&$('cam').disabled)$('cam').textContent=`Memuat pelacak tangan ${Math.min(99,got/17393137*100|0)}%`};
+ const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/',MODEL='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+ const u=f=>CDN+'wasm/'+f;
+ const[v,model]=await Promise.all([import(CDN+'vision_bundle.mjs'),grab(MODEL,cb),grab(u('vision_wasm_internal.wasm'),cb)]);
+ const files={wasmLoaderPath:u('vision_wasm_internal.js'),wasmBinaryPath:u('vision_wasm_internal.wasm')};
+ const make=delegate=>v.HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetBuffer:model.slice(),delegate},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.5,minHandPresenceConfidence:.5,minTrackingConfidence:.4});
+ try{lm=await make('GPU')}catch(e){console.warn('GPU gagal, pakai CPU',e);lm=await make('CPU')}
+})().catch(e=>{loading=null;throw e})}
+function play(){playing=true;$('start').hidden=true;$('log').hidden=false}
+$('cam').onclick=async()=>{
+ audio();const b=$('cam');b.disabled=true;b.textContent='Menunggu izin kamera';let st;
+ try{
+  st=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:60},facingMode:'user'}});
+  b.textContent='Memuat pelacak tangan';await load();
+  vid.srcObject=st;await vid.play();on=true;$('off').hidden=false;play();say('Angkat kedua tangan ke depan kamera.');setTimeout(()=>say(''),5000);
+ }catch(e){st?.getTracks().forEach(t=>t.stop());console.error(e);
+  $('note').textContent={NotAllowedError:'Kamera belum diizinkan. Kalau baru saja diizinkan, klik lagi. Kalau tetap gagal, buka halaman ini di Chrome atau Edge dan izinkan kamera lewat ikon di kolom alamat.',NotFoundError:'Kamera tidak ditemukan di perangkat ini. Kamu tetap bisa main pakai mouse.',NotReadableError:'Kamera sedang dipakai aplikasi lain, misalnya Zoom. Tutup dulu, lalu klik lagi.'}[e.name]||'Pelacak tangan gagal dimuat. Cek koneksi, lalu klik lagi. Mode mouse tetap bisa dipakai.'}
+ b.disabled=false;b.textContent='Nyalakan kamera';
+};
+$('mouse').onclick=()=>{audio();play();say('Gerakkan mouse melewati senar untuk memetik. Seret di area kosong untuk membuat senar.');setTimeout(()=>say(''),6000)};
+$('off').onclick=()=>{vid.srcObject?.getTracks().forEach(t=>t.stop());vid.srcObject=null;on=false;hands.forEach(h=>h.pinch&&letgo(h));hands=[];$('off').hidden=true;$('start').hidden=false;playing=false;$('log').hidden=true};
+$('undo').onclick=()=>{strings.pop();save()};
+$('reset').onclick=()=>{strings=FIRST.map(mk);nextCol=4;save()};
+$('panel').onclick=()=>$('log').hidden=!$('log').hidden;
+
+/* ---------- mouse ---------- */
+let mp=null,md=null;
+cv.onpointerdown=e=>{if(!playing)return;cv.setPointerCapture(e.pointerId);const x=e.offsetX,y=e.offsetY;md=near(x,y);if(md)md.s.held=1;else md={s:add(x,y,x,y),e:2}};
+cv.onpointermove=e=>{if(!playing)return;const p={x:e.offsetX,y:e.offsetY,t:e.timeStamp};if(md)put(md.s,md.e,p.x,p.y);else if(mp&&p.t>mp.t&&p.t-mp.t<200)sweep(mp,p,(p.t-mp.t)/1000);mp=p};
+cv.onpointerup=cv.onpointercancel=()=>{if(md)drop(md.s);md=null;mp=null};cv.onpointerleave=()=>mp=null;
+
+/* ---------- panel ---------- */
+function log(a,b){const p=document.createElement('p');for(const t of[a,b]){const s=document.createElement('span');s.textContent=t;p.append(s)}$('rows').append(p);while($('rows').children.length>8)$('rows').firstChild.remove()}
+
+/* ---------- gambar ---------- */
+function size(){const r=$('stage').getBoundingClientRect(),d=Math.min(devicePixelRatio||1,1.5);W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;g.setTransform(d,0,0,d,0,0)}
+const ro=new ResizeObserver(size);ro.observe($('stage'));size();
+function path(s,now,ph){
+ const[x1,y1,x2,y2]=[s.p[0]*W,s.p[1]*H,s.p[2]*W,s.p[3]*H],L=Math.hypot(x2-x1,y2-y1)||1,nx=-(y2-y1)/L,ny=(x2-x1)/L,t=now-s.t,A=s.amp*Math.exp(-t*2.6)*Math.min(26,L*.06);
+ g.beginPath();g.moveTo(x1,y1);
+ if(A>.3)for(let i=1;i<28;i++){const u=i/28,o=A*(Math.sin(Math.PI*u)*Math.cos(t*70+ph)+.45*Math.sin(2*Math.PI*u)*Math.cos(t*131+ph)*(1-s.u)+.3*Math.sin(3*Math.PI*u)*Math.cos(t*190+ph));g.lineTo(x1+(x2-x1)*u+nx*o,y1+(y2-y1)*u+ny*o)}
+ g.lineTo(x2,y2);return A;
+}
+let lastT=-1,prev=performance.now(),frames=0,ms=0,tick=prev,idle=0;
+function frame(n){
+ requestAnimationFrame(frame);const dt=Math.min(.05,(n-prev)/1000),now=performance.now()/1000;prev=n;
+ if(on&&vid.readyState>1&&vid.currentTime!==lastT){lastT=vid.currentTime;const a=performance.now();
+  try{const r=lm.detectForVideo(vid,a);onHands(r.landmarks,a)}catch(e){console.error(e)}
+  ms+=performance.now()-a;frames++}
+ if(n-tick>500){$('fps').textContent=on?`${Math.round(frames*1000/(n-tick))} fps  ${(ms/(frames||1)).toFixed(0)} ms`:'mode mouse';frames=ms=0;tick=n;
+  $('stat').textContent=`tangan ${hands.length}  titik ${hands.length*21}  senar ${strings.length}`}
+ if(!playing&&!calm&&n-idle>1100&&strings.length){idle=n;const s=strings[seq++%strings.length];s.t=now;s.amp=.7;s.u=.3}
+ g.globalCompositeOperation='source-over';
+ if(on&&vid.videoWidth){const k=Math.max(W/vid.videoWidth,H/vid.videoHeight),w=vid.videoWidth*k,h=vid.videoHeight*k;g.save();g.translate(W,0);g.scale(-1,1);g.drawImage(vid,(W-w)/2,(H-h)/2,w,h);g.restore();g.fillStyle='rgba(20,6,5,.42)';g.fillRect(0,0,W,H)}
+ else{const r=g.createRadialGradient(W*.5,H*.3,0,W*.5,H*.3,Math.max(W,H)*.7);r.addColorStop(0,'#5e1f18');r.addColorStop(1,'#1c0b0b');g.fillStyle=r;g.fillRect(0,0,W,H)}
+ for(const h of hands){g.strokeStyle='#ff3b30';g.lineWidth=2;g.beginPath();for(const[a,b]of BONES){g.moveTo(h.pt[a].x,h.pt[a].y);g.lineTo(h.pt[b].x,h.pt[b].y)}g.stroke();g.fillStyle='#7dff4f';for(const p of h.pt){g.beginPath();g.arc(p.x,p.y,3.5,0,7);g.fill()}
+  if(h.pinch){g.strokeStyle='#ffc861';g.lineWidth=3;g.beginPath();g.arc(h.x,h.y,18,0,7);g.stroke()}}
+ g.globalCompositeOperation='lighter';g.lineCap='round';g.lineJoin='round';
+ for(const s of strings){const c=COL[s.c],A=path(s,now,0),e=Math.min(1,A/10);
+  for(const[w,o]of[[22,.07+e*.1],[11,.14+e*.16],[5,.45]]){g.lineWidth=w;g.strokeStyle=`rgba(${c},${o})`;g.stroke()}
+  g.lineWidth=2;g.strokeStyle='rgba(255,255,255,.9)';g.stroke();
+  if(A>1)for(const ph of[1.6,3.1]){path(s,now,ph);g.lineWidth=1.5;g.strokeStyle=`rgba(${c},.5)`;g.stroke()}
+  for(const i of[0,2]){g.fillStyle=`rgba(${c},.9)`;g.beginPath();g.arc(s.p[i]*W,s.p[i+1]*H,6,0,7);g.fill()}}
+ sparks=sparks.filter(p=>(p.l-=dt)>0).slice(-500);
+ for(const p of sparks){p.vy+=320*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;g.strokeStyle=`rgba(${COL[p.c]},${Math.min(1,p.l*2)})`;g.lineWidth=2;g.beginPath();g.moveTo(p.x,p.y);g.lineTo(p.x-p.vx*.025,p.y-p.vy*.025);g.stroke()}
+ g.globalCompositeOperation='source-over';g.font='600 14px Figtree,sans-serif';g.textAlign='center';
+ for(const s of strings){g.fillStyle='#fff3e2';g.fillText(name(note(s)),s.p[2]*W+(s.p[2]<s.p[0]?-22:22),s.p[3]*H+5)}
+}
+requestAnimationFrame(frame);load().then(()=>$('note').textContent+=' Pelacak tangan siap.').catch(e=>{console.error('Pelacak tangan gagal dimuat',e);$('note').textContent+=' Pelacak tangan belum termuat; akan dicoba lagi saat kamera dinyalakan.'});
+</script></body></html>
