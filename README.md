@@ -4,8 +4,6 @@ Alat musik yang dimainkan di udara. Kamera laptop melacak kedua tangan, lalu sen
 
 **Coba langsung:** https://kaikids.github.io/senarin-aja/
 
-> Ganti `USERNAME` dengan username GitHub kamu, dan sesuaikan nama repo kalau berbeda.
-
 ## Fitur
 
 - Melacak dua tangan sekaligus, 21 titik per tangan
